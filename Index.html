@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Math Speed Game</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:radial-gradient(circle at top,#1b2a4e,#0a0f1f);color:#fff;min-height:100vh;display:flex;justify-content:center}
+#app{width:100%;max-width:520px;padding:16px}
+h1{text-align:center;margin:8px 0 16px;letter-spacing:1px}
+.card{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:14px;margin-bottom:12px}
+.card h3{margin:0 0 10px;font-size:15px;color:#9fc4ff}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.chip{padding:10px 14px;border-radius:12px;background:#1d2b4d;border:2px solid transparent;cursor:pointer;user-select:none;transition:.12s}
+.chip.on{background:#2f6bff;border-color:#9fc4ff;box-shadow:0 0 14px #2f6bff}
+.chip:active,.opt:active,.big:active{transform:scale(.94)}
+input[type=number]{width:90px;padding:8px;border-radius:10px;border:none;font-size:16px}
+.big{width:100%;padding:16px;font-size:20px;font-weight:700;border:none;border-radius:14px;background:linear-gradient(135deg,#ff7a18,#ff3d00);color:#fff;cursor:pointer;box-shadow:0 0 18px #ff5a1f88;transition:.12s}
+.hidden{display:none}
+#hud{display:flex;justify-content:space-between;align-items:center;font-size:18px;margin-bottom:10px}
+#question{font-size:38px;text-align:center;padding:26px 8px;font-weight:800}
+#opts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.opt{padding:18px 8px;font-size:22px;font-weight:700;border-radius:14px;background:#1d2b4d;border:2px solid #3a4f85;color:#fff;cursor:pointer;transition:.12s}
+.opt.none{grid-column:span 2;font-size:17px}
+.opt.glow{box-shadow:0 0 18px #9fc4ff;border-color:#fff}
+.opt.right{background:#13a04f;box-shadow:0 0 22px #20ff7a;border-color:#b9ffd4}
+.opt.wrong{background:#c0242c;box-shadow:0 0 22px #ff3b3b;border-color:#ffb3b3}
+.flash{animation:fl .35s}
+@keyframes fl{0%{background:#ff2b2b55}100%{background:transparent}}
+.shake{animation:sh .35s}
+@keyframes sh{0%,100%{transform:translateX(0)}25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+.lives{letter-spacing:4px}
+.small{font-size:13px;opacity:.8}
+body.god{background:radial-gradient(circle at top,#5a0a0a,#0a0000)}
+</style>
+</head>
+<body>
+<div id="app">
+<h1>MATH SPEED GAME</h1>
+
+<div id="menu">
+<div class="card"><h3>Mode</h3><div class="row" id="modes"></div></div>
+<div class="card"><h3>Timer</h3><div class="row" id="timers"></div></div>
+<div class="card"><h3>Operations</h3><div class="row" id="ops"></div></div>
+<div class="card"><h3>Number range (min to max)</h3>
+<input type="number" id="rmin" value="1"> to <input type="number" id="rmax" value="30">
+<div class="small" style="margin-top:6px">Example: 1 to 30 means numbers only come from 1 to 30. Leave as is for digit levels only.</div></div>
+<div class="card"><h3>Tables only (optional)</h3>
+<input type="number" id="tbl" placeholder="e.g. 13">
+<div class="small" style="margin-top:6px">Fill a number to practise only that table in multiply. Leave empty for all.</div></div>
+<button class="big" id="start">START</button>
+</div>
+
+<div id="game" class="hidden">
+<div id="hud"><div>Score: <b id="score">0</b></div><div id="time">0:00</div><div class="lives" id="lives"></div></div>
+<div class="small" id="lvl" style="text-align:center"></div>
+<div class="card"><div id="question"></div></div>
+<div id="opts"></div>
+</div>
+
+<div id="over" class="hidden">
+<div class="card" style="text-align:center"><h2 id="otitle">Game Over</h2><p id="osum"></p></div>
+<button class="big" id="again">PLAY AGAIN</button>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let AC;
+function audio(){if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();return AC}
+function tone(f,d,type,vol,when,slide){const a=audio(),t=a.currentTime+(when||0),o=a.createOscillator(),g=a.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+d);g.gain.setValueAtTime(vol||.2,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+d)}
+const SFX={
+ tap(){tone(520,.07,'triangle',.25,0,880)},
+ right(){tone(660,.12,'sine',.3);tone(880,.12,'sine',.3,.1);tone(1320,.25,'sine',.3,.2)},
+ wrong(){tone(300,.35,'sawtooth',.25,0,90);if(navigator.vibrate)navigator.vibrate(200)},
+ god(){tone(80,.5,'sawtooth',.35,0,40);tone(160,.4,'square',.15,.05,60)},
+ over(){tone(440,.25,'triangle',.3);tone(330,.25,'triangle',.3,.25);tone(220,.5,'triangle',.3,.5)},
+ start(){tone(392,.1,'square',.2);tone(523,.1,'square',.2,.1);tone(784,.25,'square',.2,.2)}
+};
+
+const MODES={easy:{name:'Easy',secs:20,maxDigits:2},normal:{name:'Normal',secs:12,maxDigits:3},god:{name:'Give Me a God of War',secs:6,maxDigits:4}};
+const TIMERS=[{l:'1 min',s:60},{l:'2 min',s:120},{l:'3 min',s:180},{l:'5 min',s:300},{l:'10 min',s:600},{l:'Unlimited',s:0}];
+const OPS=[['add','Add +'],['sub','Subtract -'],['mul','Multiply x'],['div','Divide /'],['sq','Square'],['cu','Cube'],['pct','Percentage']];
+let cfg={mode:'easy',timer:60,ops:new Set(['add','sub','mul','div'])};
+
+function chips(id,items,isOn,click){const box=$(id);box.innerHTML='';items.forEach(it=>{const c=document.createElement('div');c.className='chip'+(isOn(it)?' on':'');c.textContent=it.label;c.onclick=()=>{SFX.tap();click(it);chips(id,items,isOn,click)};box.appendChild(c)})}
+function buildMenu(){
+ chips('modes',Object.keys(MODES).map(k=>({k,label:MODES[k].name})),i=>cfg.mode===i.k,i=>cfg.mode=i.k);
+ chips('timers',TIMERS.map(t=>({s:t.s,label:t.l})),i=>cfg.timer===i.s,i=>cfg.timer=i.s);
+ chips('ops',OPS.map(o=>({k:o[0],label:o[1]})),i=>cfg.ops.has(i.k),i=>{cfg.ops.has(i.k)?cfg.ops.delete(i.k):cfg.ops.add(i.k);if(!cfg.ops.size)cfg.ops.add(i.k)});
+}
+
+const rnd=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+let S;
+function digitsNow(){const m=MODES[cfg.mode];const step=Math.floor(S.correct/5);return Math.min(m.maxDigits,1+step)}
+function numWithDigits(d,lo,hi){let a=d===1?1:Math.pow(10,d-1),b=Math.pow(10,d)-1;if(lo!=null)a=Math.max(a,lo);if(hi!=null)b=Math.min(b,hi);if(a>b){a=lo||1;b=hi||99}return rnd(a,b)}
+
+function makeQuestion(){
+ const ops=[...cfg.ops];const op=ops[rnd(0,ops.length-1)];
+ const lo=parseInt($('rmin').value)||null,hi=parseInt($('rmax').value)||null;
+ const tbl=parseInt($('tbl').value)||null;
+ const d=digitsNow();
+ let text,ans,fmt=x=>String(x);
+ const n=()=>numWithDigits(d,lo,hi);
+ if(op==='add'){const a=n(),b=n();text=a+' + '+b;ans=a+b}
+ else if(op==='sub'){let a=n(),b=n();if(b>a)[a,b]=[b,a];text=a+' - '+b;ans=a-b}
+ else if(op==='mul'){let a=tbl||n(),b=tbl?rnd(1,Math.max(10,hi||20)):numWithDigits(Math.min(d,2),lo,hi);text=a+' x '+b;ans=a*b}
+ else if(op==='div'){const b=numWithDigits(Math.min(d,2),lo,hi),q=numWithDigits(Math.min(d,2),lo,hi);text=(b*q)+' / '+b;ans=q}
+ else if(op==='sq'){const a=numWithDigits(Math.min(d,2),lo,hi);text=a+' squared';ans=a*a}
+ else if(op==='cu'){const a=numWithDigits(Math.min(d,1+0),lo,Math.min(hi||99,99));text=a+' cubed';ans=a*a*a}
+ else{const pcts=[10,20,25,50,75,5,40,60,12.5,15];const p=pcts[rnd(0,pcts.length-1)];const base=rnd(1,20)*20;const kind=rnd(0,1);
+  if(kind===0){text=p+'% of '+base+' = ?';ans=+(base*p/100).toFixed(2)}
+  else{const g=gcd(p*10,1000);text=p+'% as a fraction = ?';return fracQuestion(p)}}
+ return buildOptions(text,ans,fmt);
+}
+function gcd(a,b){return b?gcd(b,a%b):a}
+function fracQuestion(p){
+ const num=Math.round(p*10),den=1000,g=gcd(num,den);const right=(num/g)+'/'+(den/g);
+ const pool=['1/2','1/4','3/4','1/5','2/5','3/5','1/8','1/10','3/20','1/20','1/40','3/8','1/3','2/3'].filter(x=>x!==right);
+ shuffle(pool);const opts=[right,pool[0],pool[1],pool[2]];shuffle(opts);
+ const noneCase=Math.random()<.2;let final,correctIdx;
+ if(noneCase){opts[opts.indexOf(right)]=pool[3];final=opts;correctIdx=4}else correctIdx=opts.indexOf(right);
+ return{text:p+'% as a fraction = ?',opts:final||opts,correct:correctIdx}
+}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=rnd(0,i);[a[i],a[j]]=[a[j],a[i]]}return a}
+function buildOptions(text,ans,fmt){
+ const set=new Set([ans]);let tries=0;
+ while(set.size<4&&tries++<50){const delta=Math.max(1,Math.round(Math.abs(ans)*.1));const w=ans+rnd(-3,3)*delta+(Math.random()<.5?rnd(1,9):-rnd(1,9));if(w!==ans&&w>=0)set.add(+w.toFixed(2))}
+ let opts=shuffle([...set]).slice(0,4);
+ if(!opts.includes(ans))opts[rnd(0,3)]=ans;
+ let correct;
+ if(Math.random()<.2){const i=opts.indexOf(ans);let w;do{w=ans+rnd(1,15)}while(opts.includes(w));opts[i]=w;correct=4}else correct=opts.indexOf(ans);
+ return{text,opts:opts.map(fmt),correct}
+}
+
+function showQ(){
+ S.q=makeQuestion();S.locked=false;
+ $('question').textContent=S.q.text;
+ const box=$('opts');box.innerHTML='';
+ S.q.opts.forEach((o,i)=>box.appendChild(optBtn(o,i)));
+ box.appendChild(optBtn('None of the above',4,true));
+ S.qLeft=MODES[cfg.mode].secs;
+ $('lvl').textContent=MODES[cfg.mode].name+'  |  '+digitsNow()+' digit level  |  Streak '+S.streak;
+}
+function optBtn(label,i,none){const b=document.createElement('button');b.className='opt'+(none?' none':'');b.textContent=label;b.dataset.i=i;
+ b.onpointerdown=()=>{SFX.tap();b.classList.add('glow')};b.onpointerup=b.onpointerleave=()=>b.classList.remove('glow');
+ b.onclick=()=>answer(i,b);return b}
+function answer(i,btn){
+ if(S.locked||S.over)return;S.locked=true;
+ const ok=i===S.q.correct;
+ document.querySelectorAll('.opt').forEach(b=>{if(+b.dataset.i===S.q.correct)b.classList.add('right')});
+ if(ok){SFX.right();S.score+=10+S.streak;S.streak++;S.correct++}
+ else{btn.classList.add('wrong');SFX.wrong();if(cfg.mode==='god')SFX.god();S.lives--;S.streak=0;document.body.classList.add('flash');$('app').classList.add('shake');setTimeout(()=>{document.body.classList.remove('flash');$('app').classList.remove('shake')},350)}
+ updHud();
+ if(S.lives<=0)return setTimeout(()=>end('Out of lives'),700);
+ setTimeout(showQ,700);
+}
+function updHud(){$('score').textContent=S.score;$('lives').textContent='\u2764'.repeat(S.lives)+'\u2661'.repeat(3-S.lives)}
+function fmtT(s){return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function tick(){
+ if(S.over)return;
+ if(cfg.timer>0){S.left--;$('time').textContent=fmtT(Math.max(0,S.left));if(S.left<=0)return end("Time's up")}
+ else{S.elapsed++;$('time').textContent=fmtT(S.elapsed)}
+ S.qLeft--;
+ if(S.qLeft<=0&&!S.locked){S.locked=true;SFX.wrong();S.lives--;S.streak=0;updHud();if(S.lives<=0)return end('Out of lives');setTimeout(showQ,500)}
+}
+function end(why){
+ S.over=true;clearInterval(S.iv);SFX.over();
+ $('game').classList.add('hidden');$('over').classList.remove('hidden');
+ $('otitle').textContent=why;
+ $('osum').textContent='Score '+S.score+'  |  Correct answers '+S.correct+'  |  Mode '+MODES[cfg.mode].name;
+ document.body.classList.remove('god');
+}
+function start(){
+ audio();SFX.start();
+ S={score:0,streak:0,correct:0,lives:3,left:cfg.timer,elapsed:0,over:false};
+ document.body.classList.toggle('god',cfg.mode==='god');
+ $('menu').classList.add('hidden');$('over').classList.add('hidden');$('game').classList.remove('hidden');
+ $('time').textContent=cfg.timer>0?fmtT(cfg.timer):'0:00';
+ updHud();showQ();S.iv=setInterval(tick,1000);
+}
+$('start').onclick=start;
+$('again').onclick=()=>{$('over').classList.add('hidden');$('menu').classList.remove('hidden')};
+buildMenu();
+</script>
+</body>
+</html>
